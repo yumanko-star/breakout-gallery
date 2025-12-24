@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ブロック崩し（IndexedDBギャラリー統合）</title>
+<style>
+  :root{
+    --bg:#0b0f1a;
+    --panel:#111827;
+    --panel2:#0f172a;
+    --line:#253047;
+    --txt:#e6e6e6;
+    --btn:#1f2937;
+    --btnline:#374151;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;}
+  .wrap{max-width:1000px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:12px;}
+  h2{margin:0;font-size:20px}
+  button,input,select{
+    background:var(--btn);color:var(--txt);border:1px solid var(--btnline);
+    border-radius:10px;padding:8px 12px;
+  }
+  button{cursor:pointer}
+  button:hover{filter:brightness(1.1)}
+  input[type=file]{cursor:pointer}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+  /* Gallery */
+  .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,.18);}
+  .thumb{height:120px;position:relative;background:#05070e}
+  .thumb img{width:100%;height:100%;object-fit:cover;display:block;transform:scale(1.02)}
+  .thumb.locked img{filter:brightness(0.05) blur(7px) contrast(1.1);}
+  .thumb.cleared img{filter:brightness(0.60) blur(0.5px) contrast(1.05);}
+  .badge{
+    position:absolute;left:8px;top:8px;font-size:11px;padding:4px 8px;border-radius:999px;
+    background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.14);
+  }
+  .badge.cleared{background:rgba(16,185,129,.25);border-color:rgba(16,185,129,.35);}
+  .cardbody{padding:10px;display:flex;flex-direction:column;gap:8px;}
+  .title{font-size:12px;opacity:.95;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .actions{display:flex;gap:6px;}
+  .actions button{flex:1;font-size:12px;padding:7px 10px;}
+
+  /* Game */
+  .hidden{display:none!important;}
+  .gamebar{
+    display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;
+    background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;
+  }
+  .pill{
+    font-size:12px;opacity:.92;padding:6px 10px;border-radius:999px;
+    border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.25);
+  }
+  canvas{
+    background:#000;border:1px solid var(--line);border-radius:14px;
+    width:min(420px, 92vw);height:auto;cursor:none;align-self:center;
+  }
+  .hint{opacity:.85;font-size:14px;text-align:center}
+  .note{font-size:12px;color:rgba(255,255,255,.72);}
+
+  /* Viewer overlay */
+  .viewer{
+    position:fixed;inset:0;background:#000;display:none;align-items:center;justify-content:center;z-index:9999;
+  }
+  .viewer img{width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none;}
+  .viewerBar{
+    position:absolute;left:12px;right:12px;top:12px;display:flex;justify-content:space-between;gap:10px;
+  }
+  .viewerBtn{
+    background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.18);
+    border-radius:999px;padding:8px 12px;font-size:12px;color:rgba(255,255,255,.9);
+    backdrop-filter: blur(8px);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h2>ブロック崩し（画像ギャラリー）</h2>
+
+  <!-- ===== Gallery Screen ===== -->
+  <div id="screenGallery">
+    <div class="row">
+      <input id="fileInput" type="file" accept="image/*" multiple>
+      <button id="addBtn">一括で追加</button>
+      <button id="clearBtn">全削除</button>
+      <span class="note">保存先：IndexedDB（ブラウザを閉じても残る）</span>
+    </div>
+    <div class="note">未クリアはほぼ見えない／クリア済みはうっすら見える＋全画面鑑賞OK</div>
+    <div id="gallery" class="gallery"></div>
+  </div>
+
+  <!-- ===== Game Screen ===== -->
+  <div id="screenGame" class="hidden">
+    <div class="gamebar">
+      <div class="row">
+        <span class="pill" id="currentTitle">選択中：</span>
+        <span class="pill">スコア：<span id="score">0</span></span>
+        <span class="pill">ライフ：<span id="life">3</span></span>
+        <span class="pill">球：<span id="balls">1</span></span>
+      </div>
+      <div class="row">
+        <span class="note">難易度</span>
+        <select id="difficulty">
+          <option value="easy">EASY</option>
+          <option value="normal" selected>NORMAL</option>
+          <option value="hard">HARD</option>
+        </select>
+        <button id="btnToggle">開始/一時停止</button>
+        <button id="btnBack">一覧へ戻る</button>
+      </div>
+    </div>
+
+    <div class="hint">マウスで左右移動｜クリック/スペース：開始/一時停止｜R：リスタート</div>
+    <canvas id="c" width="420" height="840"></canvas>
+    <div class="note" style="text-align:center;">（クリアすると元画像を綺麗に表示し、ギャラリーにCLEAR保存します）</div>
+  </div>
+</div>
+
+<!-- ===== Viewer ===== -->
+<div id="viewer" class="viewer" aria-hidden="true">
+  <img id="viewerImg" alt="viewer">
+  <div class="viewerBar">
+    <button id="viewerFs" class="viewerBtn">全画面</button>
+    <button id="viewerClose" class="viewerBtn">閉じる (Esc)</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  /* =========================
+     IndexedDB
+  ========================= */
+  const DB_NAME = "BreakoutGalleryDB";
+  const STORE = "images";
+  let db = null;
+
+  function openDB(){
+    return new Promise((resolve,reject)=>{
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = (e)=>{
+        const _db = e.target.result;
+        _db.createObjectStore(STORE, { keyPath:"id" });
+      };
+      req.onsuccess = (e)=>{ db = e.target.result; resolve(); };
+      req.onerror = ()=>reject(new Error("DB open error"));
+    });
+  }
+
+  function txStore(mode){
+    const tx = db.transaction(STORE, mode);
+    return tx.objectStore(STORE);
+  }
+
+  function addItem(item){
+    return new Promise((resolve,reject)=>{
+      const store = txStore("readwrite");
+      const req = store.add(item);
+      req.onsuccess = ()=>resolve();
+      req.onerror = ()=>reject(req.error);
+    });
+  }
+
+  function putItem(item){
+    return new Promise((resolve,reject)=>{
+      const store = txStore("readwrite");
+      const req = store.put(item);
+      req.onsuccess = ()=>resolve();
+      req.onerror = ()=>reject(req.error);
+    });
+  }
+
+  function getItem(id){
+    return new Promise((resolve,reject)=>{
+      const store = txStore("readonly");
+      const req = store.get(id);
+      req.onsuccess = ()=>resolve(req.result || null);
+      req.onerror = ()=>reject(req.error);
+    });
+  }
+
+  function getAll(){
+    return new Promise((resolve,reject)=>{
+      const store = txStore("readonly");
+      const req = store.getAll();
+      req.onsuccess = ()=>resolve(req.result || []);
+      req.onerror = ()=>reject(req.error);
+    });
+  }
+
+  function clearAll(){
+    return new Promise((resolve,reject)=>{
+      const store = txStore("readwrite");
+      const req = store.clear();
+      req.onsuccess = ()=>resolve();
+      req.onerror = ()=>reject(req.error);
+    });
+  }
+
+  /* =========================
+     DOM
+  ========================= */
+  const screenGallery = document.getElementById("screenGallery");
+  const screenGame = document.getElementById("screenGame");
+  const galleryEl = document.getElementById("gallery");
+  const fileInput = document.getElementById("fileInput");
+  const addBtn = document.getElementById("addBtn");
+  const clearBtn = document.getElementById("clearBtn");
+
+  const currentTitle = document.getElementById("currentTitle");
+  const diffEl = document.getElementById("difficulty");
+  const btnToggle = document.getElementById("btnToggle");
+  const btnBack = document.getElementById("btnBack");
+
+  const scoreEl = document.getElementById("score");
+  const lifeEl  = document.getElementById("life");
+  const ballsEl = document.getElementById("balls");
+
+  const viewer = document.getElementById("viewer");
+  const viewerImg = document.getElementById("viewerImg");
+  const viewerFs = document.getElementById("viewerFs");
+  const viewerClose = document.getElementById("viewerClose");
+
+  /* =========================
+     Gallery render
+  ========================= */
+  function safeRevoke(url){ try{ URL.revokeObjectURL(url); }catch{} }
+
+  async function renderGallery(){
+    const list = (await getAll()).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+    galleryEl.innerHTML = "";
+
+    for (const item of list){
+      const card = document.createElement("div");
+      card.className = "card";
+
+      const thumb = document.createElement("div");
+      thumb.className = "thumb " + (item.cleared ? "cleared" : "locked");
+
+      const img = document.createElement("img");
+      const url = URL.createObjectURL(item.blob);
+      img.src = url;
+      img.onload = ()=>safeRevoke(url);
+      thumb.appendChild(img);
+
+      const badge = document.createElement("div");
+      badge.className = "badge " + (item.cleared ? "cleared" : "");
+      badge.textContent = item.cleared ? "CLEAR" : "LOCK";
+      thumb.appendChild(badge);
+
+      const body = document.createElement("div");
+      body.className = "cardbody";
+
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = item.name || "（無題）";
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+
+      const playBtn = document.createElement("button");
+      playBtn.textContent = "遊ぶ";
+      playBtn.onclick = ()=>startGame(item.id);
+
+      actions.appendChild(playBtn);
+
+      if (item.cleared){
+        const viewBtn = document.createElement("button");
+        viewBtn.textContent = "全画面で見る";
+        viewBtn.onclick = ()=>openViewerFromBlob(item.blob);
+        actions.appendChild(viewBtn);
+      } else {
+        // 見た目を揃えるため、未クリアは空ボタン（押せない）
+        const dummy = document.createElement("button");
+        dummy.textContent = "—";
+        dummy.disabled = true;
+        dummy.style.opacity = "0.55";
+        actions.appendChild(dummy);
+      }
+
+      body.appendChild(title);
+      body.appendChild(actions);
+
+      card.appendChild(thumb);
+      card.appendChild(body);
+      galleryEl.appendChild(card);
+    }
+  }
+
+  /* =========================
+     Add / Clear
+  ========================= */
+  addBtn.addEventListener("click", async ()=>{
+    const files = [...(fileInput.files || [])];
+    if (!files.length){ alert("画像を選んでください"); return; }
+
+    for (const f of files){
+      await addItem({
+        id: crypto.randomUUID(),
+        name: f.name,
+        blob: f,            // Blobのまま保存（強い）
+        cleared: false,
+        createdAt: Date.now(),
+      });
+    }
+    fileInput.value = "";
+    await renderGallery();
+  });
+
+  clearBtn.addEventListener("click", async ()=>{
+    if (!confirm("すべて削除しますか？")) return;
+    await clearAll();
+    await renderGallery();
+  });
+
+  /* =========================
+     Viewer
+  ========================= */
+  function openViewerFromBlob(blob){
+    const url = URL.createObjectURL(blob);
+    viewerImg.src = url;
+    viewer.style.display = "flex";
+    viewer.setAttribute("aria-hidden","false");
+    viewerImg.onload = ()=>safeRevoke(url);
+  }
+  function closeViewer(){
+    viewer.style.display = "none";
+    viewer.setAttribute("aria-hidden","true");
+  }
+  viewerClose.addEventListener("click", closeViewer);
+  viewer.addEventListener("click", (e)=>{ if (e.target === viewer) closeViewer(); });
+  window.addEventListener("keydown", (e)=>{
+    if (e.key === "Escape" && viewer.style.display === "flex") closeViewer();
+  });
+  viewerFs.addEventListener("click", async ()=>{
+    try{
+      if (!document.fullscreenElement) await viewer.requestFullscreen();
+      else await document.exitFullscreen();
+    }catch{}
+  });
+
+  /* =========================
+     Screen switching
+  ========================= */
+  function showGallery(){
+    screenGame.classList.add("hidden");
+    screenGallery.classList.remove("hidden");
+  }
+  function showGame(){
+    screenGallery.classList.add("hidden");
+    screenGame.classList.remove("hidden");
+  }
+
+  /* =========================
+     Game (Breakout)
+  ========================= */
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+
+  const REVEAL_H = Math.floor(H * 0.58);
+  const PLAY_TOP = REVEAL_H;
+
+  // タイルで画像をほぼ隠す
+  const COVER_ALPHA = 0.92;
+
+  // タイルは薄い（目立たない）
+  const TILE_FILL   = "rgba(220,220,220,0.05)";
+  const TILE_STROKE = "rgba(255,255,255,0.08)";
+  const TILE_W = 38, TILE_H = 28, TILE_PAD = 2;
+  const TILE_MARGIN_X = 28, TILE_MARGIN_Y = 14;
+
+  // 壁とブロックの間の“隙間”感
+  // ＝タイル配置に余白を作って端からも抜けやすくする
+  // （上の TILE_MARGIN_X を大きくしてる）
+
+  // ボール増加（タイル破壊ごと確率）
+  const MAX_BALLS = 7;
+  const BALL_SPAWN_CHANCE = 0.07;
+  const PIERCE_SPAWN_CHANCE = 0.05;
+
+  // 難易度
+  const DIFFICULTY = {
+    easy:   { paddleW: 125, ballSpeed: 2.9, lives: 5 },
+    normal: { paddleW: 105, ballSpeed: 3.3, lives: 3 },
+    hard:   { paddleW: 88,  ballSpeed: 3.8, lives: 2 },
+  };
+
+  // Audio（控えめ〜少し上げた）
+  let audioCtx=null, masterGain=null, clearBgmTimer=null, clearBgmStarted=false;
+  function ensureAudio(){
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.95; // 少し上げ
+    masterGain.connect(audioCtx.destination);
+  }
+  function playTone(freq, dur, gain, type="sine", when=0){
+    if (!audioCtx) return;
+    const t0 = audioCtx.currentTime + when;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0001, gain), t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(t0); osc.stop(t0 + dur + 0.02);
+  }
+  function sfxBreak(){ playTone(880,0.05,0.05,"triangle"); playTone(440,0.06,0.025,"sine",0.01); }
+  function sfxSpawn(){ playTone(988,0.08,0.04,"sine"); playTone(1318,0.10,0.03,"sine",0.03); }
+  function sfxPierce(){ playTone(1046,0.06,0.035,"sine"); playTone(1568,0.12,0.03,"triangle",0.02); }
+
+  function startClearBgm(){
+    if (!audioCtx || clearBgmStarted) return;
+    clearBgmStarted = true;
+    const seq = [523,659,784,1046, 784,880,988,1175, 1046,988,880,784, 659,784,1046];
+    let i = 0;
+    clearBgmTimer = setInterval(()=>{
+      if (i >= seq.length){ clearInterval(clearBgmTimer); clearBgmTimer=null; return; }
+      playTone(seq[i], 0.16, 0.032, "sine");
+      i++;
+    }, 140);
+  }
+  function stopClearBgm(){
+    if (clearBgmTimer) clearInterval(clearBgmTimer);
+    clearBgmTimer=null; clearBgmStarted=false;
+  }
+
+  // State
+  const paddle = { w:105, h:14, x:(W-105)/2, y:H-55 };
+  const balls = []; // {x,y,r,vx,vy,speedMul,baseSpeed,pierce}
+  const tiles = { w:TILE_W, h:TILE_H, pad:TILE_PAD, cols:1, rows:1, offsetX:0, offsetY:0, grid:[] };
+
+  let score=0, life=3, running=false, won=false, lost=false;
+  let currentId=null;           // 選択中のDB id
+  let currentBlob=null;         // 背景画像blob
+  const bgImg = new Image();
+  let bgReady=false;
+
+  // Helpers
+  const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+  function drawImageCover(img, x, y, w, h){
+    const iw=img.width, ih=img.height; if(!iw||!ih) return;
+    const s=Math.max(w/iw, h/ih);
+    const dw=iw*s, dh=ih*s;
+    const dx=x+(w-dw)/2, dy=y+(h-dh)/2;
+    ctx.drawImage(img, dx, dy, dw, dh);
+  }
+  function drawImageCoverTop(img){
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0,0,W,REVEAL_H);
+    ctx.clip();
+    drawImageCover(img,0,0,W,REVEAL_H);
+    ctx.restore();
+  }
+  function roundRect(x,y,w,h,r){
+    const rr=Math.min(r,w/2,h/2);
+    ctx.beginPath();
+    ctx.moveTo(x+rr,y);
+    ctx.arcTo(x+w,y,x+w,y+h,rr);
+    ctx.arcTo(x+w,y+h,x,y+h,rr);
+    ctx.arcTo(x,y+h,x,y,rr);
+    ctx.arcTo(x,y,x+w,y,rr);
+    ctx.closePath();
+  }
+  function circleRectHit(cx,cy,cr,rx,ry,rw,rh){
+    const nx=clamp(cx,rx,rx+rw);
+    const ny=clamp(cy,ry,ry+rh);
+    const dx=cx-nx, dy=cy-ny;
+    return (dx*dx+dy*dy)<=cr*cr;
+  }
+  function syncUI(){
+    scoreEl.textContent=String(score);
+    lifeEl.textContent=String(life);
+    ballsEl.textContent=String(balls.length);
+  }
+
+  function buildTiles(){
+    const usableW = W - TILE_MARGIN_X*2;
+    const usableH = REVEAL_H - TILE_MARGIN_Y*2;
+    const stepX = tiles.w + tiles.pad;
+    const stepY = tiles.h + tiles.pad;
+
+    tiles.cols = Math.max(1, Math.floor((usableW + tiles.pad) / stepX));
+    tiles.rows = Math.max(1, Math.floor((usableH + tiles.pad) / stepY));
+
+    const gridW = tiles.cols*tiles.w + (tiles.cols-1)*tiles.pad;
+    const gridH = tiles.rows*tiles.h + (tiles.rows-1)*tiles.pad;
+
+    tiles.offsetX = TILE_MARGIN_X + (usableW - gridW)/2;
+    tiles.offsetY = TILE_MARGIN_Y + (usableH - gridH)/2;
+
+    tiles.grid = [];
+    for (let r=0;r<tiles.rows;r++){
+      for (let c=0;c<tiles.cols;c++){
+        tiles.grid.push({r,c,alive:true,hp:1});
+      }
+    }
+  }
+
+  function applyDifficulty(key){
+    const d = DIFFICULTY[key] ?? DIFFICULTY.normal;
+    paddle.w = d.paddleW;
+    life = d.lives;
+    paddle.x = clamp(paddle.x, 0, W - paddle.w);
+    for (const b of balls) b.baseSpeed = d.ballSpeed;
+  }
+
+  function makeBall(x,y,baseSpeed,pierce=false){
+    const s = baseSpeed ?? 3.3;
+    const dir = Math.random()<0.5 ? -1 : 1;
+    const vx = dir * s * (0.65 + Math.random()*0.35);
+    const vy = -s * (0.85 + Math.random()*0.25);
+    return {x,y,r:8,vx,vy,speedMul:1.0,baseSpeed:s,pierce};
+  }
+
+  function resetBalls(){
+    balls.length=0;
+    const d = DIFFICULTY[diffEl.value] ?? DIFFICULTY.normal;
+    balls.push(makeBall(W/2, PLAY_TOP + 140, d.ballSpeed, false));
+  }
+
+  function resetGame(){
+    score=0; running=false; won=false; lost=false;
+    stopClearBgm();
+    applyDifficulty(diffEl.value);
+    paddle.y = H-55;
+    paddle.x = (W-paddle.w)/2;
+    buildTiles();
+    resetBalls();
+    syncUI();
+  }
+
+  function trySpawnBall(){
+    if (balls.length >= MAX_BALLS) return;
+    const d = DIFFICULTY[diffEl.value] ?? DIFFICULTY.normal;
+    const r = Math.random();
+
+    if (r < PIERCE_SPAWN_CHANCE){
+      balls.push(makeBall(
+        clamp(paddle.x + paddle.w/2 + (Math.random()*50-25), 18, W-18),
+        PLAY_TOP + 170,
+        d.ballSpeed,
+        true
+      ));
+      sfxPierce(); syncUI();
+      return;
+    }
+    if (r < PIERCE_SPAWN_CHANCE + BALL_SPAWN_CHANCE){
+      balls.push(makeBall(
+        clamp(paddle.x + paddle.w/2 + (Math.random()*50-25), 18, W-18),
+        PLAY_TOP + 170,
+        d.ballSpeed,
+        false
+      ));
+      sfxSpawn(); syncUI();
+    }
+  }
+
+  // ===== Start Game from gallery =====
+  async function startGame(id){
+    const item = await getItem(id);
+    if (!item) return;
+
+    currentId = id;
+    currentTitle.textContent = "選択中：" + (item.name || "（無題）");
+    currentBlob = item.blob;
+
+    // load bg image from blob
+    bgReady = false;
+    const url = URL.createObjectURL(item.blob);
+    bgImg.onload = ()=>{ bgReady=true; safeRevoke(url); };
+    bgImg.onerror = ()=>{ safeRevoke(url); };
+    bgImg.src = url;
+
+    resetGame();
+    showGame();
+  }
+
+  // ===== Save clear to DB =====
+  async function markCleared(id){
+    const item = await getItem(id);
+    if (!item) return;
+    if (item.cleared) return;
+    item.cleared = true;
+    item.clearedAt = Date.now();
+    await putItem(item);
+  }
+
+  /* =========================
+     Game input
+  ========================= */
+  function toggle(){
+    if (won || lost) return;
+    running = !running;
+  }
+  function canvasXFromEvent(e){
+    const rect = canvas.getBoundingClientRect();
+    return (e.clientX - rect.left) * (canvas.width / rect.width);
+  }
+  canvas.addEventListener("mousemove",(e)=>{
+    const x = canvasXFromEvent(e);
+    paddle.x = clamp(x - paddle.w/2, 0, W - paddle.w);
+  });
+  canvas.addEventListener("mousedown", ()=>{
+    ensureAudio();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    toggle();
+  });
+  window.addEventListener("keydown",(e)=>{
+    if ([" ","r","R"].includes(e.key)) e.preventDefault();
+    if (e.key === " "){
+      ensureAudio();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      toggle();
+    }
+    if (e.key === "r" || e.key === "R"){
+      resetGame();
+    }
+  }, {passive:false});
+
+  btnToggle.addEventListener("click", ()=>{
+    ensureAudio();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    toggle();
+  });
+
+  diffEl.addEventListener("change", ()=>resetGame());
+
+  btnBack.addEventListener("click", async ()=>{
+    running=false;
+    showGallery();
+    await renderGallery();
+  });
+
+  /* =========================
+     Update/Draw loop
+  ========================= */
+  function update(){
+    if (!running || won || lost) return;
+
+    for (let i=balls.length-1;i>=0;i--){
+      const b = balls[i];
+      b.x += b.vx * b.speedMul;
+      b.y += b.vy * b.speedMul;
+
+      // walls
+      if (b.x - b.r < 0){ b.x = b.r; b.vx *= -1; }
+      if (b.x + b.r > W){ b.x = W - b.r; b.vx *= -1; }
+      if (b.y - b.r < 0){ b.y = b.r; b.vy *= -1; }
+
+      // paddle
+      if (circleRectHit(b.x,b.y,b.r,paddle.x,paddle.y,paddle.w,paddle.h) && b.vy > 0){
+        const hit = (b.x - (paddle.x + paddle.w/2)) / (paddle.w/2);
+        const angle = hit * (Math.PI * 0.35);
+        const speed = Math.hypot(b.vx,b.vy);
+        b.vx = speed * Math.sin(angle);
+        b.vy = -Math.abs(speed * Math.cos(angle));
+        b.speedMul = Math.min(1.35, b.speedMul + 0.006);
+        b.y = paddle.y - b.r - 0.1;
+      }
+
+      // tiles
+      for (const t of tiles.grid){
+        if (!t.alive) continue;
+        const x = tiles.offsetX + t.c*(tiles.w+tiles.pad);
+        const y = tiles.offsetY + t.r*(tiles.h+tiles.pad);
+
+        if (circleRectHit(b.x,b.y,b.r,x,y,tiles.w,tiles.h)){
+          t.hp -= 1;
+          if (t.hp <= 0){
+            t.alive = false;
+            score += 1;
+            syncUI();
+            sfxBreak();
+            trySpawnBall();
+          }
+          if (!b.pierce){
+            const cx = clamp(b.x, x, x+tiles.w);
+            const cy = clamp(b.y, y, y+tiles.h);
+            const dx = b.x - cx;
+            const dy = b.y - cy;
+            if (Math.abs(dx) > Math.abs(dy)) b.vx *= -1;
+            else b.vy *= -1;
+          }
+          break;
+        }
+      }
+
+      // fall out
+      if (b.y - b.r > H){
+        balls.splice(i,1);
+      }
+    }
+
+    // life
+    if (balls.length === 0){
+      life -= 1;
+      syncUI();
+      if (life <= 0){
+        lost = true; running = false;
+      } else {
+        resetBalls();
+        running = false;
+      }
+    }
+
+    // clear check
+    let remain = 0;
+    for (const t of tiles.grid) if (t.alive) remain++;
+    if (remain === 0){
+      won = true;
+      running = false;
+
+      // save clear to DB
+      if (currentId) markCleared(currentId);
+
+      ensureAudio();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      startClearBgm();
+    }
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+
+    // CLEAR: show original full image
+    if (won){
+      if (bgReady) drawImageCover(bgImg, 0, 0, W, H);
+      else { ctx.fillStyle="#111827"; ctx.fillRect(0,0,W,H); }
+      ctx.fillStyle="rgba(0,0,0,0.10)";
+      ctx.fillRect(0,0,W,H);
+      ctx.textAlign="center";
+      ctx.fillStyle="rgba(255,255,255,0.82)";
+      ctx.font="12px system-ui";
+      ctx.fillText("CLEAR  /  Rでリスタート  /  一覧へ戻る：右上ボタン", W/2, H - 18);
+      return;
+    }
+
+    // top image
+    if (bgReady) drawImageCoverTop(bgImg);
+    else { ctx.fillStyle="#111827"; ctx.fillRect(0,0,W,REVEAL_H); }
+
+    // cover
+    ctx.fillStyle=`rgba(0,0,0,${COVER_ALPHA})`;
+    ctx.fillRect(0,0,W,REVEAL_H);
+
+    // revealed tiles
+    if (bgReady){
+      for (const t of tiles.grid){
+        if (t.alive) continue;
+        const x = tiles.offsetX + t.c*(tiles.w+tiles.pad);
+        const y = tiles.offsetY + t.r*(tiles.h+tiles.pad);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x,y,tiles.w,tiles.h);
+        ctx.clip();
+        drawImageCoverTop(bgImg);
+        ctx.restore();
+      }
+    }
+
+    // remaining tiles (faint)
+    ctx.fillStyle = TILE_FILL;
+    ctx.strokeStyle = TILE_STROKE;
+    for (const t of tiles.grid){
+      if (!t.alive) continue;
+      const x = tiles.offsetX + t.c*(tiles.w+tiles.pad);
+      const y = tiles.offsetY + t.r*(tiles.h+tiles.pad);
+      roundRect(x,y,tiles.w,tiles.h,6);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // bottom black play area
+    ctx.fillStyle="#000";
+    ctx.fillRect(0, PLAY_TOP, W, H-PLAY_TOP);
+    ctx.fillStyle="rgba(255,255,255,0.12)";
+    ctx.fillRect(0, PLAY_TOP, W, 2);
+
+    // paddle
+    ctx.fillStyle="#22c55e";
+    roundRect(paddle.x, paddle.y, paddle.w, paddle.h, 10);
+    ctx.fill();
+
+    // balls
+    for (const b of balls){
+      ctx.beginPath();
+      ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+      ctx.fillStyle = b.pierce ? "#60a5fa" : "#e5e7eb";
+      ctx.fill();
+    }
+
+    // messages
+    ctx.fillStyle="rgba(255,255,255,0.92)";
+    ctx.textAlign="center";
+    if (lost){
+      ctx.font="bold 34px system-ui";
+      ctx.fillText("GAME OVER", W/2, PLAY_TOP + 120);
+      ctx.font="16px system-ui";
+      ctx.fillText("Rでリスタート", W/2, PLAY_TOP + 150);
+    } else if (!running){
+      ctx.font="bold 20px system-ui";
+      ctx.fillText("クリック or スペースで開始", W/2, PLAY_TOP + 110);
+      ctx.font="14px system-ui";
+      ctx.fillText("（壊した所だけ画像が見える）", W/2, PLAY_TOP + 135);
+    }
+  }
+
+  function loop(){
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  /* =========================
+     Init
+  ========================= */
+  openDB().then(async ()=>{
+    await renderGallery();
+    showGallery();
+    resetGame();
+    loop();
+  });
+
+})();
+</script>
+</body>
+</html>

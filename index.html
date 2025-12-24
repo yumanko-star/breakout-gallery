@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>ブロック崩し（IndexedDBギャラリー統合）</title>
 <style>
   :root{
@@ -16,6 +16,7 @@
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;}
+canvas { touch-action: none; }
   .wrap{max-width:1000px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:12px;}
   h2{margin:0;font-size:20px}
   button,input,select{
@@ -434,6 +435,36 @@
   const paddle = { w:105, h:14, x:(W-105)/2, y:H-55 };
   const balls = []; // {x,y,r,vx,vy,speedMul,baseSpeed,pierce}
   const tiles = { w:TILE_W, h:TILE_H, pad:TILE_PAD, cols:1, rows:1, offsetX:0, offsetY:0, grid:[] };
+
+// ===============================
+// スマホ：タッチでパドル操作
+// ===============================
+function getCanvasX(clientX){
+  const rect = canvas.getBoundingClientRect();
+  return (clientX - rect.left) * (canvas.width / rect.width);
+}
+
+function movePaddleByX(x){
+  paddle.x = x - paddle.w / 2;
+  paddle.x = Math.max(0, Math.min(W - paddle.w, paddle.x));
+}
+
+canvas.addEventListener("touchstart", (e)=>{
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  movePaddleByX(getCanvasX(t.clientX));
+
+  // タッチで開始（クリック/Spaceの代わり）
+  if(!running && !won && !lost){
+    running = true;
+  }
+},{ passive:false });
+
+canvas.addEventListener("touchmove", (e)=>{
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  movePaddleByX(getCanvasX(t.clientX));
+},{ passive:false });
 
   let score=0, life=3, running=false, won=false, lost=false;
   let currentId=null;           // 選択中のDB id
